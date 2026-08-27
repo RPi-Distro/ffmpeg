@@ -5615,7 +5615,7 @@
      return 0;
  }
  
-@@ -133,51 +346,887 @@ static int v4l2_prepare_decoder(V4L2m2mC
+@@ -133,51 +346,892 @@ static int v4l2_prepare_decoder(V4L2m2mC
      return 0;
  }
  
@@ -5917,13 +5917,15 @@
 +    int src_rv = -1;
 +    int dst_rv = 1;  // Non-zero (done), non-negative (error) number
 +    unsigned int i = 0;
++    const int low_delay = (avctx->flags & AV_CODEC_FLAG_LOW_DELAY) != 0;
 +
 +    do {
-+        const int pending = xlat_pending(s);
++        int pending = xlat_pending(s);
 +        const int prefer_dq = (pending > 4);
 +        const int last_src_rv = src_rv;
 +
-+        av_log(avctx, AV_LOG_TRACE, "Pending=%d, src_rv=%d, req_pkt=%d\n", pending, src_rv, s->req_pkt);
++        av_log(avctx, AV_LOG_TRACE, "[%d] Pending=%d, src_rv=%d, req_pkt=%d, low_delay=%d, reorder=%d\n",
++               i, pending, src_rv, s->req_pkt, low_delay, s->reorder_size);
 +
 +        // Enqueue another pkt for decode if
 +        // (a) We don't have a lot of stuff in the buffer already OR
@@ -5931,12 +5933,15 @@
 +        // (c) We've dequeued a lot of frames without asking for input
 +        src_rv = try_enqueue_src(avctx, s, !(!prefer_dq || i != 0 || s->req_pkt > 2));
 +
++        if (src_rv == NQ_OK)
++            ++pending;
++
 +        // If we got a frame last time or we've already tried to get a frame and
 +        // we have nothing to enqueue then return now. rv will be AVERROR(EAGAIN)
 +        // indicating that we want more input.
 +        // This should mean that once decode starts we enter a stable state where
 +        // we alternately ask for input and produce output
-+        if ((i != 0 || s->req_pkt) && src_rv == NQ_SRC_EMPTY)
++        if ((i != 0 || (!low_delay && s->req_pkt)) && src_rv == NQ_SRC_EMPTY)
 +            break;
 +
 +        if (src_rv == NQ_Q_FULL && last_src_rv == NQ_Q_FULL) {
@@ -6530,7 +6535,7 @@
  static av_cold int v4l2_decode_init(AVCodecContext *avctx)
  {
      V4L2Context *capture, *output;
-@@ -185,10 +1234,31 @@ static av_cold int v4l2_decode_init(AVCo
+@@ -185,10 +1239,31 @@ static av_cold int v4l2_decode_init(AVCo
      V4L2m2mPriv *priv = avctx->priv_data;
      int ret;
  
@@ -6562,7 +6567,7 @@
      capture = &s->capture;
      output = &s->output;
  
-@@ -196,14 +1266,45 @@ static av_cold int v4l2_decode_init(AVCo
+@@ -196,14 +1271,45 @@ static av_cold int v4l2_decode_init(AVCo
       * by the v4l2 driver; this event will trigger a full pipeline reconfig and
       * the proper values will be retrieved from the kernel driver.
       */
@@ -6610,7 +6615,7 @@
  
      s->avctx = avctx;
      ret = ff_v4l2_m2m_codec_init(priv);
-@@ -212,12 +1313,90 @@ static av_cold int v4l2_decode_init(AVCo
+@@ -212,12 +1318,90 @@ static av_cold int v4l2_decode_init(AVCo
          return ret;
      }
  
@@ -6703,7 +6708,7 @@
  }
  
  #define OFFSET(x) offsetof(V4L2m2mPriv, x)
-@@ -227,9 +1406,16 @@ static const AVOption options[] = {
+@@ -227,9 +1411,16 @@ static const AVOption options[] = {
      V4L_M2M_DEFAULT_OPTS,
      { "num_capture_buffers", "Number of buffers in the capture context",
          OFFSET(num_capture_buffers), AV_OPT_TYPE_INT, {.i64 = 20}, 2, INT_MAX, FLAGS },
@@ -6720,7 +6725,7 @@
  #define M2MDEC_CLASS(NAME) \
      static const AVClass v4l2_m2m_ ## NAME ## _dec_class = { \
          .class_name = #NAME "_v4l2m2m_decoder", \
-@@ -250,11 +1436,17 @@ static const AVOption options[] = {
+@@ -250,11 +1441,17 @@ static const AVOption options[] = {
          .init           = v4l2_decode_init, \
          FF_CODEC_RECEIVE_FRAME_CB(v4l2_receive_frame), \
          .close          = v4l2_decode_close, \
@@ -17550,7 +17555,7 @@
  extern const FFOutputFormat ff_dash_muxer;
 --- /dev/null
 +++ b/libavformat/conformenc.c
-@@ -0,0 +1,488 @@
+@@ -0,0 +1,491 @@
 +/*
 + * Copyright (c) 2020 John Cox for Raspberry Pi Trading
 + *
@@ -17665,6 +17670,7 @@
 +    struct AVMD5 * md5;
 +
 +    int frame_md5_flag;
++    int use_corrupt;
 +    char * optype_str;
 +    enum conform_optype_e optype;
 +    char * outtype_str;
@@ -17711,7 +17717,7 @@
 +
 +static int start_frame(AVFormatContext * const s, conform_display_env_t * const de, const AVFrame * const sf)
 +{
-+    if ((sf->flags & AV_FRAME_FLAG_CORRUPT) != 0) {
++    if (!de->use_corrupt && (sf->flags & AV_FRAME_FLAG_CORRUPT) != 0) {
 +        av_log(s, AV_LOG_WARNING, "Discard corrupt frame: fmt=%d, ts=%" PRId64 "\n", sf->format, sf->pts);
 +        if (de->frame_md5)
 +            avio_printf(s->pb, "MD5-Frame-%d=*BAD*\n", de->fno);
@@ -17767,10 +17773,11 @@
 +    }
 +
 +    av_dict_get_string(sf->metadata, &meta, '=', ';');
-+    av_log(s, AV_LOG_DEBUG, "%s: Frame %3d: %#08llx %dx%d crop(ltrb) %zd,%zd,%zd,%zd fmt %s -> %s PTS %"PRId64" [%s]\n", __func__,
++    av_log(s, AV_LOG_DEBUG, "%s: Frame %3d: %#08llx %dx%d crop(ltrb) %zd,%zd,%zd,%zd fmt %s -> %s PTS %"PRId64" [%s]%s\n", __func__,
 +           de->fno, de->foffset,
 +           sf->width, sf->height, sf->crop_left, sf->crop_top, sf->crop_right, sf->crop_bottom,
-+           av_get_pix_fmt_name(sf->format), av_get_pix_fmt_name(fmt), sf->pts, meta);
++           av_get_pix_fmt_name(sf->format), av_get_pix_fmt_name(fmt), sf->pts, meta,
++           (sf->flags & AV_FRAME_FLAG_CORRUPT) != 0 ? "BAD" : "");
 +    free(meta);
 +
 +    if (start_frame(s, de, sf))
@@ -18010,6 +18017,7 @@
 +    { "conform_frame_md5", "Produce per-frame MD5s as well as final", OFFSET(frame_md5_flag), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, AV_OPT_FLAG_ENCODING_PARAM },
 +    { "conform_out", "Output type ('md5', 'file') [default: md5]", OFFSET(outtype_str), AV_OPT_TYPE_STRING, { .str = "md5" }, 0, 0, AV_OPT_FLAG_ENCODING_PARAM },
 +    { "conform_type", "Type of buffer to work on ('planar', 'raw_crop', 'raw_full') [default: planar]", OFFSET(optype_str), AV_OPT_TYPE_STRING, {.str = "planar"}, 0, 0, AV_OPT_FLAG_ENCODING_PARAM },
++    { "conform_corrupt", "Use frames marked corrupt", OFFSET(use_corrupt), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, AV_OPT_FLAG_ENCODING_PARAM },
 +    { NULL }
 +};
 +
@@ -23336,7 +23344,7 @@
 +# -Wa,-ahls
 --- /dev/null
 +++ b/pi-util/ffconf.py
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,359 @@
 +#!/usr/bin/env python3
 +
 +import string
@@ -23401,10 +23409,11 @@
 +    flog = open(os.path.join(tmp_root, name + ".log"), "w+t")
 +
 +    ffargs = [ffmpeg_exec, "-flags", "unaligned"] +\
-+        ["-no_cvt_hw"] +\
++        ["-no_cvt_hw", "-flags", "output_corrupt"] +\
 +        (["-init_hw_device", f"drm:,v4l2fmts={"/".join(args.v4l2fmts)}"] if args.v4l2fmts else []) +\
 +        (["-hwaccel", dectype.hwaccel] if dectype.hwaccel else []) +\
 +        ["-vcodec", "hevc", "-i", os.path.join(fileroot, es_file)] +\
++        ["-conform_corrupt", "1"] +\
 +        (["-conform_out", "file", "-f", "conform", yuv_file] if gen_yuv else ["-conform_out", "md5", "-f", "conform", dec_file])
 +
 +    if valgrind:
@@ -23514,7 +23523,7 @@
 +        exp_test = int(a[0])
 +        if (exp_test and runtest(a[1], tests)):
 +            name = a[1]
-+            print ("==== ", name, end="")
++            print (f'==== {name}: ', end="", flush=True)
 +            sys.stdout.flush()
 +
 +            (rv, frametype, v4l2fmt) = testone(os.path.join(test_root, name), name, a[2], a[3], a[4], dectype=dectype, vcodec=vcodec, args=args)
@@ -23552,31 +23561,31 @@
 +                unx_nomatch.append(name)
 +
 +            if comments:
-+                print(f" ({",".join(comments)})", end="")
++                print(f"({",".join(comments)}) ", end="")
 +
 +            if (rv == 0):
 +                if exp_test == 2:
-+                    print(": * OK *")
++                    print("* OK *")
 +                    unx_success.append(name)
 +                else:
-+                    print(": ok")
++                    print("ok")
 +            elif exp_test == 2 and rv == 1:
-+                print(": fail")
++                print("fail")
 +            elif exp_test == 3 and rv == 2:
 +                # Call an expected "crash" an abort
-+                print(": abort")
++                print("abort")
 +            else:
 +                unx_failures.append(name)
 +                if rv == 1:
-+                    print(": * FAIL *")
++                    print("* FAIL *")
 +                elif (rv == 2) :
-+                    print(": * CRASH *")
++                    print("* CRASH *")
 +                elif (rv == 3) :
-+                    print(": * MD5 MISSING *")
++                    print("* MD5 MISSING *")
 +                elif (rv == 4) :
-+                    print(": * VALGRIND *")
++                    print("* VALGRIND *")
 +                else :
-+                    print(": * BANG *")
++                    print("* BANG *")
 +
 +    print()
 +    print(f"Tested using decode: {dectype.textname}, Frame type: {args.hwfmt}")
@@ -24040,7 +24049,7 @@
 +
 --- /dev/null
 +++ b/pi-util/testfilt.py
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,130 @@
 +#!/usr/bin/env python3
 +
 +import string
@@ -24077,18 +24086,13 @@
 +        for v in validators:
 +            v.scanline(line)
 +
-+    ok = True
 +    for v in validators:
 +        if not v.isok():
-+            ok = False
-+            # complain
-+            print("Test failed")
++            return False
++    return True
 +
-+    if ok:
-+        print("OK")
-+    return ok
++def runtest2(name, ffmpeg, args, suffix, validators):
 +
-+def runtest(name, ffmpeg, args, suffix, validators):
 +    log_root = os.path.join("/tmp", "testfilt", name)
 +    ofilename = os.path.join(log_root, name + suffix)
 +
@@ -24109,21 +24113,73 @@
 +    flog = open(os.path.join(log_root, name + ".log"), "rt")
 +    return validate(validators, flog)
 +
++def runtest(name, ffmpeg, args, suffix, validators):
++
++    print (f'==== {name}: ', end="")
++    sys.stdout.flush()
++
++    rv = runtest2(name, ffmpeg, args, suffix, validators)
++
++    if rv:
++        print("ok")
++    else:
++        print("FAIL")
++
++    return rv
++
++
 +def sayok(log_root, flog):
 +    print("Woohoo")
 +    return True
 +
-+if __name__ == '__main__':
-+
++def main():
 +    argp = argparse.ArgumentParser(description="FFmpeg filter tester")
-+    argp.add_argument("--ffmpeg", default="./ffmpeg", help="ffmpeg exec name")
++    argp.add_argument("--ffmpeg", default="./ffmpeg", help="ffmpeg exec name or build directory")
++    argp.add_argument("--test_root", default="../streams", help="directory with 3mbit h264/265 jellyfish files")
 +    args = argp.parse_args()
 +
-+    runtest("ATest", args.ffmpeg, ["-v", "verbose", "-no_cvt_hw", "-an", "-c:v", "h264_v4l2m2m", "-i",
-+                                   "/home/johncox/server/TestMedia/Sony/jellyfish-10-mbps-hd-h264.mkv",
-+#                                    "/home/jc/rpi/streams/jellyfish-3-mbps-hd-h264.mkv",
++    if os.path.isdir(args.ffmpeg):
++        args.ffmpeg = os.path.join(args.ffmpeg, "ffmpeg")
++    if not os.path.isfile(args.ffmpeg):
++        print("FFmpeg file '%s' not found" % args.ffmpeg)
++        return 2
++
++    if not os.path.isdir(args.test_root):
++        print("Jellyfish source dir '%s' not found" % args.test_root)
++        return 2
++    h264_src = os.path.join(args.test_root, "jellyfish-3-mbps-hd-h264.mkv")
++    h265_src = os.path.join(args.test_root, "jellyfish-3-mbps-hd-hevc.mkv")
++    if not os.path.isfile(h264_src):
++        print(f"Jellyfish 3Mbit H264 source file {h264_src} not found")
++    if not os.path.isfile(h265_src):
++        print(f"Jellyfish 3Mbit H265 source file {h265_src} not found")
++
++    rv = runtest("H264H264", args.ffmpeg, ["-v", "verbose", "-no_cvt_hw", "-an", "-c:v", "h264_v4l2m2m",
++                                   "-i", h264_src,
 +                                   "-c:v", "h264_v4l2m2m", "-b:v", "2M"], ".mkv",
 +            [valid_regex(r'Output stream #0:0 \(video\): 900 frames encoded; 900 packets muxed')])
++
++    rv = runtest("H265H264", args.ffmpeg, ["-v", "verbose", "-no_cvt_hw", "-an",
++                                   "-hwaccel", "drm", "-init_hw_device", "drm:,v4l2fmts=NC12", "-c:v", "hevc",
++                                   "-i", h265_src,
++                                   "-c:v", "h264_v4l2m2m", "-b:v", "2M"], ".mkv",
++            [valid_regex(r'Output stream #0:0 \(video\): 900 frames encoded; 900 packets muxed')])
++
++    rv = runtest("H265ScaleH264", args.ffmpeg, ["-v", "verbose", "-no_cvt_hw", "-an",
++                                   "-hwaccel", "drm", "-init_hw_device", "drm:,v4l2fmts=NC12", "-c:v", "hevc",
++                                   "-i", h265_src,
++                                   "-vf", "scale_v4l2m2m=w=1280:h=720:format=nv12",
++                                   "-c:v", "h264_v4l2m2m", "-b:v", "2M"], ".mkv",
++            [valid_regex(r'Output stream #0:0 \(video\): 900 frames encoded; 900 packets muxed')])
++
++
++    if not rv:
++        return 3
++    return 0
++
++if __name__ == '__main__':
++    exit(main())
++
 --- /dev/null
 +++ b/pi-util/v3dusage.py
 @@ -0,0 +1,128 @@
