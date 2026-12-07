@@ -26,6 +26,7 @@ Build-Depends:
  flite1-dev,
 # --enable-frei0r
  frei0r-plugins-dev <!pkg.ffmpeg.stage1>,
+ frei0r-plugins <!pkg.ffmpeg.stage1> <!nocheck>,
 # --enable-ladspa
  ladspa-sdk <!pkg.ffmpeg.stage1>,
 # --enable-libaom
@@ -402,6 +403,8 @@ Multi-Arch: same
 Depends:
  ${shlibs:Depends},
  ${misc:Depends}
+Suggests:
+ frei0r-plugins
 Description: FFmpeg library containing media filters - runtime files
  FFmpeg is the leading multimedia framework, able to decode, encode, transcode,
  mux, demux, stream, filter and play pretty much anything that humans and
@@ -423,6 +426,8 @@ Provides: libavfilter10 (= ${binary:Version})
 Depends:
  ${shlibs:Depends},
  ${misc:Depends}
+Suggests:
+ frei0r-plugins
 Description: FFmpeg library with extra media filters - runtime files
  FFmpeg is the leading multimedia framework, able to decode, encode, transcode,
  mux, demux, stream, filter and play pretty much anything that humans and
