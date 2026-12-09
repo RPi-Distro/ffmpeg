@@ -119,7 +119,7 @@
  delogo_filter_deps="gpl"
  denoise_vaapi_filter_deps="vaapi"
  derain_filter_select="dnn"
-@@ -3966,6 +3988,7 @@ transpose_opencl_filter_deps="opencl"
+@@ -3967,6 +3989,7 @@ transpose_opencl_filter_deps="opencl"
  transpose_vaapi_filter_deps="vaapi VAProcPipelineCaps_rotation_flags"
  transpose_vt_filter_deps="videotoolbox VTPixelRotationSessionCreate"
  transpose_vulkan_filter_deps="vulkan spirv_compiler"
@@ -127,7 +127,7 @@
  unsharp_opencl_filter_deps="opencl"
  uspp_filter_deps="gpl avcodec"
  vaguedenoiser_filter_deps="gpl"
-@@ -3977,6 +4000,7 @@ libvmaf_cuda_filter_deps="libvmaf libvma
+@@ -3978,6 +4001,7 @@ libvmaf_cuda_filter_deps="libvmaf libvma
  zmq_filter_deps="libzmq"
  zoompan_filter_deps="swscale"
  zscale_filter_deps="libzimg const_nan"
@@ -135,7 +135,7 @@
  scale_vaapi_filter_deps="vaapi"
  scale_vt_filter_deps="videotoolbox VTPixelTransferSessionCreate"
  scale_vulkan_filter_deps="vulkan spirv_compiler"
-@@ -6644,6 +6668,12 @@ if enabled xlib; then
+@@ -6648,6 +6672,12 @@ if enabled xlib; then
          disable xlib
  fi
  
@@ -148,7 +148,7 @@
  check_headers direct.h
  check_headers dirent.h
  check_headers dxgidebug.h
-@@ -7138,8 +7168,16 @@ enabled rkmpp             && { require_p
+@@ -7142,8 +7172,16 @@ enabled rkmpp             && { require_p
                                 { enabled libdrm ||
                                   die "ERROR: rkmpp requires --enable-libdrm"; }
                               }
@@ -165,7 +165,7 @@
  
  if enabled gcrypt; then
      GCRYPT_CONFIG="${cross_prefix}libgcrypt-config"
-@@ -7222,6 +7260,10 @@ if enabled v4l2_m2m; then
+@@ -7226,6 +7264,10 @@ if enabled v4l2_m2m; then
      check_cc vp9_v4l2_m2m linux/videodev2.h "int i = V4L2_PIX_FMT_VP9;"
  fi
  
@@ -176,7 +176,7 @@
  check_headers sys/videoio.h
  test_code cc sys/videoio.h "struct v4l2_frmsizeenum vfse; vfse.discrete.width = 0;" && enable_sanitized struct_v4l2_frmivalenum_discrete
  
-@@ -7734,6 +7776,9 @@ enabled threads || warn \
+@@ -7738,6 +7780,9 @@ enabled threads || warn \
      "that the libraries from this build MUST NOT be used in a multi-threaded"\
      "environment."
  
@@ -228,7 +228,7 @@
                  if (config->pix_fmt == *p)
 --- a/fftools/ffmpeg_filter.c
 +++ b/fftools/ffmpeg_filter.c
-@@ -2803,8 +2803,8 @@ static int send_frame(FilterGraph *fg, F
+@@ -2808,8 +2808,8 @@ static int send_frame(FilterGraph *fg, F
          break;
      case AVMEDIA_TYPE_VIDEO:
          if (ifp->format != frame->format ||
@@ -239,7 +239,7 @@
              ifp->color_space != frame->colorspace ||
              ifp->color_range != frame->color_range)
              need_reinit |= VIDEO_CHANGED;
-@@ -2825,6 +2825,9 @@ static int send_frame(FilterGraph *fg, F
+@@ -2830,6 +2830,9 @@ static int send_frame(FilterGraph *fg, F
          (ifp->hw_frames_ctx && ifp->hw_frames_ctx->data != frame->hw_frames_ctx->data))
          need_reinit |= HWACCEL_CHANGED;
  
@@ -1634,7 +1634,7 @@
          break;
      case AV_PIX_FMT_YUV444P:
  #if CONFIG_HEVC_VAAPI_HWACCEL
-@@ -683,13 +703,16 @@ static int set_sps(HEVCContext *s, HEVCL
+@@ -682,16 +702,18 @@ static int set_sps(HEVCContext *s, HEVCL
      if (!sps)
          return 0;
  
@@ -1647,17 +1647,20 @@
 +        if (ret < 0)
 +            goto fail;
  
--    ff_hevc_pred_init(&s->hpc,     sps->bit_depth);
--    ff_hevc_dsp_init (&s->hevcdsp, sps->bit_depth);
--    ff_videodsp_init (&s->vdsp,    sps->bit_depth);
 +        ff_hevc_pred_init(&s->hpc,     sps->bit_depth);
 +        ff_hevc_dsp_init (&s->hevcdsp, sps->bit_depth);
 +        ff_videodsp_init (&s->vdsp,    sps->bit_depth);
 +    }
+     ff_refstruct_unref(&s->vps);
  
+-    ff_hevc_pred_init(&s->hpc,     sps->bit_depth);
+-    ff_hevc_dsp_init (&s->hevcdsp, sps->bit_depth);
+-    ff_videodsp_init (&s->vdsp,    sps->bit_depth);
+-
      l->sps    = ff_refstruct_ref_c(sps);
      s->vps    = ff_refstruct_ref_c(sps->vps);
-@@ -3210,11 +3233,13 @@ static int hevc_frame_start(HEVCContext
+ 
+@@ -3221,11 +3243,18 @@ static int hevc_frame_start(HEVCContext
          }
      }
  
@@ -1666,6 +1669,11 @@
 -    memset(l->cbf_luma,      0, sps->min_tb_width * sps->min_tb_height);
 -    memset(l->is_pcm,        0, (sps->min_pu_width + 1) * (sps->min_pu_height + 1));
 -    memset(l->tab_slice_address, -1, pic_size_in_ctb * sizeof(*l->tab_slice_address));
++    // set_sps() runs before get_format(), so avctx->hwaccel is not yet known
++    // there and the s/w decode helper arrays get allocated regardless
++    if (s->avctx->hwaccel && l->tab_mvf_pool)
++        pic_arrays_free(l);
++
 +    if (l->horizontal_bs) {
 +        memset(l->horizontal_bs, 0, l->bs_width * l->bs_height);
 +        memset(l->vertical_bs,   0, l->bs_width * l->bs_height);
@@ -1676,7 +1684,7 @@
  
      if (IS_IDR(s))
          ff_hevc_clear_refs(l);
-@@ -3782,8 +3807,13 @@ static int hevc_receive_frame(AVCodecCon
+@@ -3803,8 +3832,13 @@ static int hevc_receive_frame(AVCodecCon
      }
  
      ret    = decode_nal_units(s, avpkt->data, avpkt->size);
@@ -1691,7 +1699,7 @@
  
  do_output:
      if (ff_container_fifo_read(s->output_fifo, frame) >= 0) {
-@@ -3812,8 +3842,10 @@ static int hevc_ref_frame(HEVCFrame *dst
+@@ -3833,8 +3867,10 @@ static int hevc_ref_frame(HEVCFrame *dst
      }
  
      dst->pps     = ff_refstruct_ref_c(src->pps);
@@ -1704,7 +1712,7 @@
      dst->rpl = ff_refstruct_ref(src->rpl);
      dst->nb_rpl_elems = src->nb_rpl_elems;
  
-@@ -4125,6 +4157,9 @@ const FFCodec ff_hevc_decoder = {
+@@ -4148,6 +4184,9 @@ const FFCodec ff_hevc_decoder = {
  #if CONFIG_HEVC_NVDEC_HWACCEL
                                 HWACCEL_NVDEC(hevc),
  #endif
@@ -2408,6 +2416,7 @@
 +    layer->nb_planes = avbuf->num_planes;
  
 -        in->context_refcount = 1;
+-        atomic_fetch_add_explicit(&s->refcount, 1, memory_order_relaxed);
 +    for (int i = 0; i < avbuf->num_planes; i++) {
 +        layer->planes[i].object_index = i;
 +        layer->planes[i].offset = avbuf->plane_info[i].offset;
@@ -2415,7 +2424,6 @@
      }
  
 -    in->status = V4L2BUF_RET_USER;
--    atomic_fetch_add_explicit(&s->refcount, 1, memory_order_relaxed);
 +    switch (avbuf->context->av_pix_fmt) {
 +    case AV_PIX_FMT_0BGR:
 +        layer->format = DRM_FORMAT_RGBX8888;
@@ -5615,7 +5623,7 @@
      return 0;
  }
  
-@@ -133,51 +346,892 @@ static int v4l2_prepare_decoder(V4L2m2mC
+@@ -133,50 +346,891 @@ static int v4l2_prepare_decoder(V4L2m2mC
      return 0;
  }
  
@@ -5839,13 +5847,13 @@
 +        }
 +        return NQ_DRAINING;
 +    }
++
++    if (!s->buf_pkt.size)
++        return NQ_NONE;
  
 -    ret = ff_v4l2_context_enqueue_packet(output, &s->buf_pkt);
 -    if (ret < 0 && ret != AVERROR(EAGAIN))
 -        goto fail;
-+    if (!s->buf_pkt.size)
-+        return NQ_NONE;
-+
 +    if ((ret = check_output_streamon(avctx, s)) != 0)
 +        return ret;
  
@@ -5874,15 +5882,6 @@
 -            goto fail;
 +            av_log(avctx, AV_LOG_ERROR, "Packet enqueue failure: err=%d\n", ret);
 +            return ret;
-+        }
-+    }
-+
-+    // Start if we haven't
-+    {
-+        const int ret2 = v4l2_try_start(avctx);
-+        if (ret2) {
-+            av_log(avctx, AV_LOG_DEBUG, "Start failure: err=%d\n", ret2);
-+            ret = (ret2 == AVERROR(ENOMEM)) ? ret2 : NQ_DEAD;
          }
      }
  
@@ -5890,9 +5889,18 @@
 -    return ff_v4l2_context_dequeue_frame(capture, frame, -1);
 -fail:
 -    av_packet_unref(&s->buf_pkt);
-     return ret;
- }
- 
++    // Start if we haven't
++    {
++        const int ret2 = v4l2_try_start(avctx);
++        if (ret2) {
++            av_log(avctx, AV_LOG_DEBUG, "Start failure: err=%d\n", ret2);
++            ret = (ret2 == AVERROR(ENOMEM)) ? ret2 : NQ_DEAD;
++        }
++    }
++
++    return ret;
++}
++
 +static int qbuf_wait(AVCodecContext * const avctx, V4L2Context * const ctx)
 +{
 +    int rv = 0;
@@ -6054,8 +6062,8 @@
 +    ret = v4l2_receive_frame2(avctx, frame);
 +    done = us_time();
 +    av_log(avctx, AV_LOG_TRACE, ">>> %s: rx time=%" PRId64 ", rv=%d\n", __func__, done - now, ret);
-+    return ret;
-+}
+     return ret;
+ }
 +#endif
 +
 +static uint32_t
@@ -6531,11 +6539,10 @@
 +    av_free(fmts);
 +    return rv;
 +}
-+
+ 
  static av_cold int v4l2_decode_init(AVCodecContext *avctx)
  {
-     V4L2Context *capture, *output;
-@@ -185,10 +1239,31 @@ static av_cold int v4l2_decode_init(AVCo
+@@ -185,10 +1239,43 @@ static av_cold int v4l2_decode_init(AVCo
      V4L2m2mPriv *priv = avctx->priv_data;
      int ret;
  
@@ -6555,6 +6562,18 @@
 +FF_ENABLE_DEPRECATION_WARNINGS
 +#endif
 +
++    if (priv->num_capture_buffers + avctx->extra_hw_frames > 32) {
++        av_log(avctx, AV_LOG_WARNING, "Num Capture buffers (%d) + extra_hw_frames (%d) > 32: Clamped\n",
++               priv->num_capture_buffers, avctx->extra_hw_frames);
++        priv->num_capture_buffers = 32;
++    }
++    else {
++        av_log(avctx, AV_LOG_DEBUG, "Num Capture buffers (%d) + extra_hw_frames (%d) = %d\n",
++               priv->num_capture_buffers, avctx->extra_hw_frames,
++               priv->num_capture_buffers + avctx->extra_hw_frames);
++        priv->num_capture_buffers += avctx->extra_hw_frames;
++    }
++
      ret = ff_v4l2_m2m_create_context(priv, &s);
      if (ret < 0)
          return ret;
@@ -6567,7 +6586,7 @@
      capture = &s->capture;
      output = &s->output;
  
-@@ -196,14 +1271,45 @@ static av_cold int v4l2_decode_init(AVCo
+@@ -196,14 +1283,45 @@ static av_cold int v4l2_decode_init(AVCo
       * by the v4l2 driver; this event will trigger a full pipeline reconfig and
       * the proper values will be retrieved from the kernel driver.
       */
@@ -6615,7 +6634,7 @@
  
      s->avctx = avctx;
      ret = ff_v4l2_m2m_codec_init(priv);
-@@ -212,12 +1318,90 @@ static av_cold int v4l2_decode_init(AVCo
+@@ -212,12 +1330,90 @@ static av_cold int v4l2_decode_init(AVCo
          return ret;
      }
  
@@ -6708,7 +6727,7 @@
  }
  
  #define OFFSET(x) offsetof(V4L2m2mPriv, x)
-@@ -227,9 +1411,16 @@ static const AVOption options[] = {
+@@ -227,9 +1423,16 @@ static const AVOption options[] = {
      V4L_M2M_DEFAULT_OPTS,
      { "num_capture_buffers", "Number of buffers in the capture context",
          OFFSET(num_capture_buffers), AV_OPT_TYPE_INT, {.i64 = 20}, 2, INT_MAX, FLAGS },
@@ -6725,7 +6744,7 @@
  #define M2MDEC_CLASS(NAME) \
      static const AVClass v4l2_m2m_ ## NAME ## _dec_class = { \
          .class_name = #NAME "_v4l2m2m_decoder", \
-@@ -250,11 +1441,17 @@ static const AVOption options[] = {
+@@ -250,11 +1453,17 @@ static const AVOption options[] = {
          .init           = v4l2_decode_init, \
          FF_CODEC_RECEIVE_FRAME_CB(v4l2_receive_frame), \
          .close          = v4l2_decode_close, \
@@ -13455,7 +13474,7 @@
 +
 --- /dev/null
 +++ b/libavcodec/weak_link.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,50 @@
 +/*
 +    Copyright (C) 2024  John Cox john.cox@raspberrypi.com
 +
@@ -13489,7 +13508,9 @@
 +struct ff_weak_link_master * ff_weak_link_new(void * p);
 +void ff_weak_link_break(struct ff_weak_link_master ** ppLink);
 +
++// Will always succeed if w != NULL, if w == NULL returns NULL
 +struct ff_weak_link_client* ff_weak_link_ref(struct ff_weak_link_master * w);
++
 +void ff_weak_link_unref(struct ff_weak_link_client ** ppLink);
 +
 +// Returns NULL if link broken - in this case it will also zap
@@ -13499,6 +13520,8 @@
 +// The above does mean that there is a race if this is called simultainiously
 +// by two threads using the same weak_link_client (so don't do that)
 +void * ff_weak_link_lock(struct ff_weak_link_client ** ppLink);
++
++// Ignores a NULL c (so can be on the return path of both broken & live links)
 +void ff_weak_link_unlock(struct ff_weak_link_client * c);
 +
 +#endif
@@ -15020,7 +15043,7 @@
  OBJS-$(CONFIG_DEJUDDER_FILTER)               += vf_dejudder.o
  OBJS-$(CONFIG_DELOGO_FILTER)                 += vf_delogo.o
  OBJS-$(CONFIG_DENOISE_VAAPI_FILTER)          += vf_misc_vaapi.o vaapi_vpp.o
-@@ -536,6 +537,7 @@ OBJS-$(CONFIG_TRANSPOSE_VT_FILTER)
+@@ -537,6 +538,7 @@ OBJS-$(CONFIG_TRANSPOSE_VT_FILTER)
  OBJS-$(CONFIG_TRANSPOSE_VULKAN_FILTER)       += vf_transpose_vulkan.o vulkan.o vulkan_filter.o
  OBJS-$(CONFIG_TRIM_FILTER)                   += trim.o
  OBJS-$(CONFIG_UNPREMULTIPLY_FILTER)          += vf_premultiply.o framesync.o
@@ -15114,7 +15137,7 @@
 +    FILTER_INPUTS(avfilter_vsink_buffer_inputs),
      .outputs       = NULL,
      FILTER_QUERY_FUNC(vsink_query_formats),
- };
+     .flags_internal = FF_FILTER_FLAG_DYNAMIC_FRAME_PARAMS,
 --- a/libavfilter/buffersink.h
 +++ b/libavfilter/buffersink.h
 @@ -166,6 +166,9 @@ int av_buffersink_get_frame(AVFilterCont
@@ -15140,7 +15163,7 @@
              break;
 --- a/libavfilter/vf_bwdif.c
 +++ b/libavfilter/vf_bwdif.c
-@@ -124,19 +124,28 @@ static void filter(AVFilterContext *ctx,
+@@ -115,19 +115,28 @@ static void filter(AVFilterContext *ctx,
      YADIFContext *yadif = &bwdif->yadif;
      ThreadData td = { .frame = dstpic, .parity = parity, .tff = tff };
      int i;
@@ -15172,7 +15195,7 @@
  
          ff_filter_execute(ctx, filter_slice, &td, NULL,
                            FFMIN((h+3)/4, ff_filter_get_nb_threads(ctx)));
-@@ -160,6 +169,7 @@ static const enum AVPixelFormat pix_fmts
+@@ -151,6 +160,7 @@ static const enum AVPixelFormat pix_fmts
      AV_PIX_FMT_YUVA420P9, AV_PIX_FMT_YUVA422P9, AV_PIX_FMT_YUVA444P9,
      AV_PIX_FMT_YUVA420P10, AV_PIX_FMT_YUVA422P10, AV_PIX_FMT_YUVA444P10,
      AV_PIX_FMT_YUVA420P16, AV_PIX_FMT_YUVA422P16, AV_PIX_FMT_YUVA444P16,
@@ -15182,7 +15205,7 @@
      AV_PIX_FMT_GBRAP, AV_PIX_FMT_GBRAP16,
 --- /dev/null
 +++ b/libavfilter/vf_deinterlace_v4l2m2m.c
-@@ -0,0 +1,2120 @@
+@@ -0,0 +1,2124 @@
 +/*
 + * This file is part of FFmpeg.
 + *
@@ -17288,6 +17311,8 @@
 +    FILTER_SINGLE_PIXFMT(AV_PIX_FMT_DRM_PRIME),
 +    .priv_class     = &deinterlace_v4l2m2m_class,
 +    .activate       = deint_v4l2m2m_activate,
++    .flags_internal = FF_FILTER_FLAG_HWFRAME_AWARE |
++        FF_FILTER_FLAG_DYNAMIC_FRAME_SIZE,
 +};
 +
 +AVFilter ff_vf_scale_v4l2m2m = {
@@ -17301,6 +17326,8 @@
 +    FILTER_SINGLE_PIXFMT(AV_PIX_FMT_DRM_PRIME),
 +    .priv_class     = &scale_v4l2m2m_class,
 +    .activate       = deint_v4l2m2m_activate,
++    .flags_internal = FF_FILTER_FLAG_HWFRAME_AWARE |
++        FF_FILTER_FLAG_DYNAMIC_FRAME_SIZE,
 +};
 +
 --- /dev/null
@@ -18075,7 +18102,7 @@
      case AV_CODEC_ID_HEVC:
          return ff_isom_write_hvcc(dyn_cp, extradata,
                                    extradata_size, 0);
-@@ -2966,8 +2974,8 @@ static int mkv_check_new_extra_data(AVFo
+@@ -2965,8 +2973,8 @@ static int mkv_check_new_extra_data(AVFo
          }
          break;
  #endif
@@ -18086,7 +18113,7 @@
      case AV_CODEC_ID_AV1:
          if (side_data_size && mkv->track.bc && !par->extradata_size) {
              // If the reserved space doesn't suffice, only write
-@@ -2979,6 +2987,16 @@ static int mkv_check_new_extra_data(AVFo
+@@ -2978,6 +2986,16 @@ static int mkv_check_new_extra_data(AVFo
          } else if (!par->extradata_size)
              return AVERROR_INVALIDDATA;
          break;
@@ -18103,7 +18130,7 @@
      default:
          if (side_data_size)
              av_log(s, AV_LOG_DEBUG, "Ignoring new extradata in a packet for stream %d.\n", pkt->stream_index);
-@@ -3440,9 +3458,15 @@ static int mkv_init(struct AVFormatConte
+@@ -3439,9 +3457,15 @@ static int mkv_init(struct AVFormatConte
              track->reformat = mkv_reformat_wavpack;
              break;
          case AV_CODEC_ID_H264:
@@ -18123,7 +18150,7 @@
              break;
 --- a/libavformat/movenc.c
 +++ b/libavformat/movenc.c
-@@ -6906,6 +6906,7 @@ static int mov_write_single_packet(AVFor
+@@ -6929,6 +6929,7 @@ static int mov_write_single_packet(AVFor
      if (trk->par->codec_id == AV_CODEC_ID_MP4ALS ||
              trk->par->codec_id == AV_CODEC_ID_AAC ||
              trk->par->codec_id == AV_CODEC_ID_AV1 ||
@@ -18141,7 +18168,7 @@
  #include "avformat.h"
  #include "mpegts.h"
  #include "internal.h"
-@@ -586,8 +587,25 @@ static int rtp_write_packet(AVFormatCont
+@@ -660,8 +661,25 @@ static int rtp_write_packet(AVFormatCont
          ff_rtp_send_vc2hq(s1, pkt->data, size, st->codecpar->field_order != AV_FIELD_PROGRESSIVE ? 1 : 0);
          break;
      case AV_CODEC_ID_H264:
@@ -20009,7 +20036,7 @@
  
  static const AVSideDataDescriptor sd_props[] = {
      [AV_FRAME_DATA_PANSCAN]                     = { "AVPanScan" },
-@@ -1077,6 +1082,12 @@ int av_frame_apply_cropping(AVFrame *fra
+@@ -1078,6 +1083,12 @@ int av_frame_apply_cropping(AVFrame *fra
          (frame->crop_top + frame->crop_bottom) >= frame->height)
          return AVERROR(ERANGE);
  
@@ -20118,11 +20145,11 @@
 +
 +        p = e + 1;
 +    } while (*e != 0);
- 
--    close(hwctx->fd);
++
 +    if (d == fmts)
 +        av_freep(&fmts);
-+
+ 
+-    close(hwctx->fd);
 +    return fmts;
  }
  
@@ -20257,14 +20284,14 @@
 +            AV_PIX_FMT_YUV420P10LE :
 +#endif
 +            ctx->sw_format;
- 
--    *formats = pix_fmts;
++
 +#if CONFIG_SAND
 +    if (ctx->sw_format == AV_PIX_FMT_RPI4_10 ||
 +        ctx->sw_format == AV_PIX_FMT_RPI4_8 || ctx->sw_format == AV_PIX_FMT_SAND128)
 +        *p++ = AV_PIX_FMT_NV12;
 +#endif
-+
+ 
+-    *formats = pix_fmts;
 +    *p = AV_PIX_FMT_NONE;
      return 0;
  }
@@ -20347,16 +20374,7 @@
  
      map = av_frame_alloc();
      if (!map)
-@@ -288,7 +469,7 @@ static int drm_map_from(AVHWFramesContex
- {
-     int err;
- 
--    if (hwfc->sw_format != dst->format)
-+    if (hwfc->sw_format != dst->format && dst->format != AV_PIX_FMT_NONE)
-         return AVERROR(ENOSYS);
- 
-     err = drm_map_frame(hwfc, dst, src, flags);
-@@ -306,7 +487,7 @@ const HWContextType ff_hwcontext_type_dr
+@@ -308,7 +489,7 @@ const HWContextType ff_hwcontext_type_dr
      .type                   = AV_HWDEVICE_TYPE_DRM,
      .name                   = "DRM",
  
@@ -21750,9 +21768,9 @@
 +                      uint8_t *vdst, int width, int height, int lumStride,
 +                      int chromStride, int srcStride, int32_t *rgb2yuv);
  
- /**
-  * Height should be a multiple of 2 and width should be a multiple of 16.
-@@ -126,6 +129,26 @@ extern void (*ff_rgb24toyv12)(const uint
+ extern void (*yv12toyuy2)(const uint8_t *ysrc, const uint8_t *usrc, const uint8_t *vsrc, uint8_t *dst,
+                           int width, int height,
+@@ -112,6 +115,26 @@ extern void (*ff_rgb24toyv12)(const uint
                                int width, int height,
                                int lumStride, int chromStride, int srcStride,
                                int32_t *rgb2yuv);
@@ -21781,7 +21799,7 @@
  
 --- a/libswscale/rgb2rgb_template.c
 +++ b/libswscale/rgb2rgb_template.c
-@@ -639,6 +639,12 @@ static inline void uyvytoyv12_c(const ui
+@@ -629,6 +629,12 @@ static inline void uyvytoyv12_c(const ui
      }
  }
  
@@ -21794,7 +21812,7 @@
  /**
   * width should be a multiple of 2.
   * (If this is a problem for anyone then tell me, and I will fix it.)
-@@ -705,6 +711,237 @@ void ff_rgb24toyv12_c(const uint8_t *src
+@@ -695,6 +701,237 @@ void ff_rgb24toyv12_c(const uint8_t *src
          vdst  += chromStride;
      }
  }
@@ -22032,7 +22050,7 @@
  
  static void interleaveBytes_c(const uint8_t *src1, const uint8_t *src2,
                                uint8_t *dest, int width, int height,
-@@ -979,6 +1216,11 @@ static av_cold void rgb2rgb_init_c(void)
+@@ -969,6 +1206,11 @@ static av_cold void rgb2rgb_init_c(void)
      yuy2toyv12         = yuy2toyv12_c;
      planar2x           = planar2x_c;
      ff_rgb24toyv12     = ff_rgb24toyv12_c;
@@ -22046,7 +22064,7 @@
      vu9_to_vu12        = vu9_to_vu12_c;
 --- a/libswscale/swscale_unscaled.c
 +++ b/libswscale/swscale_unscaled.c
-@@ -1702,6 +1702,91 @@ static int bgr24ToYv12Wrapper(SwsContext
+@@ -1723,6 +1723,91 @@ static int bgr24ToYv12Wrapper(SwsContext
      return srcSliceH;
  }
  
@@ -22138,7 +22156,7 @@
  static int yvu9ToYv12Wrapper(SwsContext *c, const uint8_t *src[],
                               int srcStride[], int srcSliceY, int srcSliceH,
                               uint8_t *dst[], int dstStride[])
-@@ -2025,7 +2110,6 @@ void ff_get_unscaled_swscale(SwsContext
+@@ -2033,7 +2118,6 @@ void ff_get_unscaled_swscale(SwsContext
      const enum AVPixelFormat dstFormat = c->dstFormat;
      const int flags = c->flags;
      const int dstH = c->dstH;
@@ -22146,7 +22164,7 @@
      int needsDither;
  
      needsDither = isAnyRGB(dstFormat) &&
-@@ -2083,8 +2167,34 @@ void ff_get_unscaled_swscale(SwsContext
+@@ -2091,8 +2175,34 @@ void ff_get_unscaled_swscale(SwsContext
      /* bgr24toYV12 */
      if (srcFormat == AV_PIX_FMT_BGR24 &&
          (dstFormat == AV_PIX_FMT_YUV420P || dstFormat == AV_PIX_FMT_YUVA420P) &&
@@ -24483,7 +24501,7 @@
                  fate-checkasm-rv40dsp                                   \
 --- a/tests/fate/filter-video.mak
 +++ b/tests/fate/filter-video.mak
-@@ -391,9 +391,9 @@ fate-filter-fps-down-eof-pass: CMD = fra
+@@ -394,9 +394,9 @@ fate-filter-fps-down-eof-pass: CMD = fra
  fate-filter-fps-start-drop: CMD = framecrc -lavfi testsrc2=r=7:d=3.5,fps=3:start_time=1.5
  fate-filter-fps-start-fill: CMD = framecrc -lavfi testsrc2=r=7:d=1.5,setpts=PTS+14,fps=3:start_time=1.5
  
