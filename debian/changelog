@@ -1,4 +1,4 @@
-ffmpeg (8:7.1.6-0+deb13u1+rpt1) UNRELEASED; urgency=medium
+ffmpeg (8:7.1.6-0+deb13u1+rpt1) trixie; urgency=medium
 
   * HW accel patch 31
   * Update gbp branches
@@ -9,7 +9,7 @@ ffmpeg (8:7.1.6-0+deb13u1+rpt1) UNRELEASED; urgency=medium
   * Add epoxy dependency
   * Update maintainer information
 
- -- Serge Schneider <serge@raspberrypi.com>  Mon, 07 Dec 2026 15:36:51 +0000
+ -- Serge Schneider <serge@raspberrypi.com>  Wed, 09 Dec 2026 07:22:40 +0000
 
 ffmpeg (7:7.1.6-0+deb13u1) trixie-security; urgency=high
 
